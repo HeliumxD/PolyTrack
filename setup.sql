@@ -73,7 +73,7 @@ create table if not exists messages (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references auth.users(id) on delete set null,
   name text not null check (char_length(name) between 1 and 30),
-  text text not null check (char_length(btrim(text)) between 1 and 500),
+  text text not null check (char_length(btrim(text)) between 1 and 5000),
   created_at timestamptz not null default now()
 );
 create index if not exists messages_created_idx on messages (created_at);
