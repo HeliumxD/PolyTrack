@@ -665,7 +665,7 @@ $('logoutBtn').onclick = () => {
 
 // ---------- Chat ----------
 // Neue Nachrichten werden regelmässig abgefragt: alle 3 s bei offenem Chat, sonst alle 15 s (Tab im Hintergrund: 60 s)
-const CHAT_KEEP = 200;
+const CHAT_KEEP = 5000;
 const CHAT_FIELDS = 'select=id,user_id,name,text,created_at';
 let chatMsgs = [], chatLast = null, chatLoaded = false, chatUnread = 0, chatTimer = null, chatBusy = false;
 const chatIsOpen = () => !$('chatBox').hidden;
