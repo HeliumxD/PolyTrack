@@ -116,7 +116,8 @@ insert into maps (name, category, grp) values
   ('Arabica', 'community', '0.5.0'), ('Hyperions Sanctuary', 'community', '0.5.0'), ('Winter Hollow', 'community', '0.5.0'), ('Clay temples', 'community', '0.5.0'),
   ('Las Calles', 'community', '0.5.0'), ('Desert Stallion', 'community', '0.5.0'), ('Last Remnant', 'community', '0.5.0'), ('lu muvimento', 'community', '0.5.0'),
   ('90xReset', 'community', '0.5.0'), ('Opal Palace - Repolished', 'community', '0.5.0'), ('Re : Akina', 'community', '0.5.0'), ('Sandline Ultimatum', 'community', '0.5.0'),
-  ('Malformations', 'community', '0.5.0'), ('Snow Park', 'community', '0.5.0'), ('concrete jungle', 'community', '0.5.0'),
+  ('Malformations', 'community', '0.5.0'), ('Snow Park', 'community', '0.5.0'), ('concrete jungle', 'community', '0.5.0')
+on conflict do nothing;
 
 -- ---------- Freigaben für die Webseite (neuere Supabase-Projekte machen das nicht mehr automatisch) ----------
 grant usage on schema public to anon, authenticated;
