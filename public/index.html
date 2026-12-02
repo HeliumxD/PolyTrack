@@ -17,7 +17,18 @@
     padding: 14px 24px; border-bottom: 1px solid var(--border);
     display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
   }
-  header h1 { margin: 0; font-size: 20px; letter-spacing: .5px; margin-right: auto; }
+  header h1 { margin: 0; font-size: 20px; letter-spacing: .5px; }
+  .tabs {
+    display: flex; gap: 4px; flex-wrap: wrap; margin-right: auto; padding: 3px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  .tab {
+    background: none; border: 0; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600;
+    padding: 6px 12px; border-radius: 7px; cursor: pointer; white-space: nowrap;
+  }
+  .tab:hover { color: var(--text); background: var(--panel2); }
+  .tab.on { background: var(--accent); color: #111; }
+  .tab .cnt { font-size: 11px; opacity: .65; margin-left: 2px; }
   header h1 span { color: var(--accent); }
   .field { display: flex; align-items: center; gap: 8px; }
   .field label { font-size: 12px; color: var(--muted); white-space: nowrap; }
@@ -39,12 +50,37 @@
   button.ghost:hover { background: var(--border); }
   td.name { text-transform: capitalize; }
   .login-note { color: var(--muted); font-size: 12px; text-align: center; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
-  #newMap { width: 140px; }
+  #newMap { width: 220px; }
 
   .layout {
     display: grid; gap: 16px; padding: 20px 24px; max-width: 1900px; margin: 0 auto;
     grid-template-columns: 300px 1fr; align-items: start;
   }
+
+  .main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .groups { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+  .custom-bar {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px;
+    background: var(--panel); border: 1px dashed var(--border); border-radius: 12px; color: var(--muted); font-size: 13px;
+  }
+  .custom-bar[hidden], .custom-bar [hidden] { display: none; }
+  /* Oberkategorie (Summer / Winter / Desert, Community-Gruppe, Person) */
+  .group { --c1: #ff7a1a; --c2: #ffb347; --pat: none; }
+  .group-head {
+    width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 18px; margin-bottom: 14px;
+    border: 1px solid color-mix(in srgb, var(--c1) 40%, var(--border)); border-left: 6px solid var(--c1); border-radius: 12px;
+    background: var(--pat), linear-gradient(90deg, color-mix(in srgb, var(--c1) 32%, var(--panel)), var(--panel) 75%);
+    color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  }
+  .group-head h2 { margin: 0; font-size: 22px; letter-spacing: .3px; }
+  .group-head h2.cap { text-transform: capitalize; }
+  .group-head .ico { font-size: 28px; filter: drop-shadow(0 2px 4px rgba(0,0,0,.4)); }
+  .group-head small { margin-left: auto; color: var(--muted); font-size: 13px; }
+  .group-head .chev { color: var(--muted); transition: transform .15s; }
+  .group.closed .group-head { margin-bottom: 0; }
+  .group.closed .chev { transform: rotate(-90deg); }
+  .map-del { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 13px; padding: 0 0 0 6px; opacity: .6; }
+  .map-del:hover { opacity: 1; color: var(--danger); }
 
   .grid {
     display: grid; gap: 16px; min-width: 0;
@@ -157,6 +193,7 @@
 <body>
 <header>
   <h1>Poly<span>Track</span> Leaderboard</h1>
+  <nav class="tabs" id="tabs" role="tablist"></nav>
   <form class="field" id="loginForm">
     <input id="userInput" placeholder="Benutzername" autocomplete="username" maxlength="30">
     <input id="passInput" type="password" placeholder="Passwort" autocomplete="current-password">
@@ -168,7 +205,6 @@
     <button class="primary ghost" id="logoutBtn" type="button">Logout</button>
   </div>
   <label class="toggle"><input type="checkbox" id="bestOnly" checked> Beste Zeit pro Person</label>
-  <form class="field" id="addMapForm"><input id="newMap" placeholder="Neue Map…" maxlength="60"><button class="primary" type="submit">+</button></form>
 </header>
 <div class="hint" id="hint"></div>
 <div class="layout">
@@ -176,7 +212,14 @@
     <section class="card overall" id="overall"></section>
     <div id="bosses" style="display:contents"></div>
   </aside>
-  <div class="grid" id="grid"></div>
+  <main class="main">
+    <div class="custom-bar" id="customBar" hidden>
+      <span>🛠️ Eigene Maps – jede Person bekommt ihre eigene Kategorie.</span>
+      <form class="field" id="addMapForm"><input id="newMap" placeholder="Name deiner neuen Map…" maxlength="60"><button class="primary" type="submit">+ Map hinzufügen</button></form>
+      <span id="customNote">Zum Hinzufügen bitte einloggen.</span>
+    </div>
+    <div class="groups" id="grid"></div>
+  </main>
 </div>
 
 <button id="chatBtn" class="chat-btn" type="button" title="Chat" hidden>💬<span id="chatBadge" hidden></span></button>
@@ -373,6 +416,76 @@ function shiftHue(hex, deg) {
 
 const personKey = (name) => name.toLowerCase();
 
+  // ---------- Register (Official / Community / Custom) und Oberkategorien ----------
+const TABS = [
+  { id: 'official', label: 'Official Tracks', short: 'Official', ico: '🏁' },
+  { id: 'community', label: 'Community Tracks', short: 'Community', ico: '🌐' },
+  { id: 'custom', label: 'Custom Tracks', short: 'Custom', ico: '🛠️' },
+];
+const EMPTY_TEXT = {
+  official: 'Noch keine Official Tracks.',
+  community: 'Noch keine Community Tracks – die trägt der Admin in der setup.sql ein.',
+  custom: 'Noch keine eigenen Maps – füge oben deine erste hinzu! 🛠️',
+};
+let tab = (() => {
+  const ok = (t) => TABS.some((x) => x.id === t);
+  const h = location.hash.slice(1);
+  if (ok(h)) return h;
+  try { const t = localStorage.getItem('pt-tab'); if (ok(t)) return t; } catch {}
+  return 'official';
+})();
+let collapsed = new Set();
+try { collapsed = new Set(JSON.parse(localStorage.getItem('pt-collapsed')) || []); } catch {}
+
+// Fallback, falls die neuen Spalten in Supabase noch fehlen (setup.sql noch nicht ausgeführt)
+const OFFICIAL_RE = /^(summer|winter|desert)\s*\d+$/i;
+const catOf = (m) => m.category || (OFFICIAL_RE.test(m.name) ? 'official' : 'custom');
+const grpOf = (m) => m.grp || (catOf(m) === 'official'
+  ? m.name.replace(/\s*\d+$/, '').replace(/^./, (c) => c.toUpperCase()) : 'Unbekannt');
+const tabMaps = () => data.maps.filter((m) => catOf(m) === tab);
+
+function groupsOf(maps) {
+  const g = new Map();
+  for (const m of maps) {
+    const k = grpOf(m);
+    if (!g.has(k)) g.set(k, []);
+    g.get(k).push(m);
+  }
+  const list = [...g].map(([name, maps]) => ({ name, maps }));
+  if (tab === 'custom') {
+    // Eigene Kategorie zuerst, dann alphabetisch
+    const me = session ? personKey(session.username) : null;
+    list.sort((a, b) => (personKey(b.name) === me) - (personKey(a.name) === me) || a.name.localeCompare(b.name));
+  }
+  return list;
+}
+function groupTheme(name) {
+  if (tab === 'official') {
+    const t = THEMES.find((x) => x.re.test(name));
+    if (t) return t;
+  }
+  return { ...themeFor('grp:' + name), ico: tab === 'custom' ? '👤' : '🌐' };
+}
+
+function setTab(t) {
+  if (t === tab) return;
+  tab = t;
+  try { localStorage.setItem('pt-tab', t); } catch {}
+  history.replaceState(null, '', '#' + t);
+  render();
+  window.scrollTo({ top: 0 });
+}
+function renderTabs() {
+  $('tabs').innerHTML = TABS.map((t) => {
+    const n = data.maps.filter((m) => catOf(m) === t.id).length;
+    return `<button type="button" role="tab" class="tab${t.id === tab ? ' on' : ''}" aria-selected="${t.id === tab}" data-tab="${t.id}">${t.ico} ${t.label} <span class="cnt">${n}</span></button>`;
+  }).join('');
+  $('tabs').querySelectorAll('.tab').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
+  $('customBar').hidden = tab !== 'custom';
+  $('addMapForm').hidden = !session;
+  $('customNote').hidden = !!session;
+}
+
 function rowsFor(mapId, bestOnly = $('bestOnly').checked) {
   let rows = data.scores.filter((s) => s.mapId === mapId).sort((a, b) => a.ms - b.ms || a.date.localeCompare(b.date));
   if (bestOnly) {
@@ -395,7 +508,7 @@ const pointsFor = (rank) => Math.max(1, MAX_POINTS + 1 - rank);
 
 function overallStandings() {
   const tot = new Map();
-  for (const m of data.maps) {
+  for (const m of tabMaps()) {
     const rows = rowsFor(m.id, true);
     const ranks = ranksOf(rows, (a, b) => a.ms === b.ms);
     rows.forEach((s, i) => {
@@ -414,7 +527,7 @@ function overallStandings() {
 function renderOverall() {
   const list = overallStandings();
   const ranks = ranksOf(list, (a, b) => a.pts === b.pts);
-  const maps = data.maps.length;
+  const maps = tabMaps().length;
   const body = list.length
     ? `<table>${list.map((t, i) => {
         const mine = session && (t.userIds.has(session.user_id) || personKey(t.name) === personKey(session.username));
@@ -428,7 +541,7 @@ function renderOverall() {
       }).join('')}</table>`
     : '<div class="empty">Noch keine Zeiten 🏁</div>';
   $('overall').innerHTML = `
-    <div class="banner"><h2><span class="ico">🏆</span>Gesamtwertung</h2><small>Punkte</small></div>
+    <div class="banner"><h2><span class="ico">🏆</span>Gesamtwertung</h2><small>${TABS.find((t) => t.id === tab).short}</small></div>
     <div class="body">${body}
       <div class="login-note">Pro Map: 1. Platz ${MAX_POINTS} Pkt, 2. Platz ${MAX_POINTS - 1} … ab ${MAX_POINTS}. Platz 1 Pkt, nicht gespielt 0. Gezählt wird die Bestzeit pro Person.</div>
     </div>`;
@@ -455,8 +568,9 @@ function bossStandings(worldMaps) {
 }
 
 function renderBosses() {
+  if (tab !== 'official') { $('bosses').innerHTML = ''; return; }
   $('bosses').innerHTML = THEMES.map((th) => {
-    const worldMaps = data.maps.filter((m) => th.re.test(m.name));
+    const worldMaps = tabMaps().filter((m) => th.re.test(grpOf(m)));
     if (!worldMaps.length) return '';
     const { done, nef } = bossStandings(worldMaps);
     const ranks = ranksOf(done, (a, b) => a.sum === b.sum);
@@ -544,10 +658,7 @@ async function editWorldRecord(mapId) {
   load();
 }
 
-function render() {
-  renderOverall();
-  renderBosses();
-  $('grid').innerHTML = data.maps.map((m) => {
+function mapCard(m) {
     const rows = rowsFor(m.id);
     const open = expanded.has(m.id);
     const shown = open ? rows : rows.slice(0, TOP_N);
@@ -572,8 +683,10 @@ function render() {
     const more = rows.length > TOP_N
       ? `<button class="more" data-id="${m.id}">${open ? 'Weniger anzeigen' : `Alle ${rows.length} anzeigen`}</button>` : '';
     const t = themeFor(m.name);
+    const canDel = session && catOf(m) === 'custom' && m.created_by === session.user_id;
+    const delBtn = canDel ? `<button class="map-del" type="button" data-id="${m.id}" title="Map löschen">🗑</button>` : '';
     return `<section class="card" data-map="${m.id}" style="--c1:${t.c1};--c2:${t.c2};--pat:${t.pat}">
-      <div class="banner"><div><h2><span class="ico">${t.ico}</span>${esc(m.name)}</h2>${wrHtml(m)}${topHtml(m)}</div><small>${rows.length} ${rows.length === 1 ? 'Zeit' : 'Zeiten'}</small></div>
+      <div class="banner"><div><h2><span class="ico">${t.ico}</span>${esc(m.name)}</h2>${wrHtml(m)}${topHtml(m)}</div><small>${rows.length} ${rows.length === 1 ? 'Zeit' : 'Zeiten'}${delBtn}</small></div>
       <div class="body">
       ${table}${more}
       ${session ? `<form class="quick" data-id="${m.id}" autocomplete="off">
@@ -583,7 +696,45 @@ function render() {
       <div class="err${msg && msg.ok ? ' ok' : ''}">${msg ? esc(msg.text) : ''}</div>
       </div>
     </section>`;
-  }).join('');
+}
+
+function render() {
+  renderTabs();
+  renderOverall();
+  renderBosses();
+  const groups = groupsOf(tabMaps());
+  $('grid').innerHTML = groups.length
+    ? groups.map((g) => {
+        const t = groupTheme(g.name);
+        const key = tab + '|' + g.name;
+        const closed = collapsed.has(key);
+        return `<section class="group${closed ? ' closed' : ''}" style="--c1:${t.c1};--c2:${t.c2};--pat:${t.pat}">
+          <button type="button" class="group-head" data-key="${esc(key)}" aria-expanded="${!closed}" title="Ein-/Ausklappen">
+            <span class="ico">${t.ico}</span><h2${tab === 'custom' ? ' class="cap"' : ''}>${esc(g.name)}</h2>
+            <small>${g.maps.length} ${g.maps.length === 1 ? 'Map' : 'Maps'}</small><span class="chev">▾</span>
+          </button>
+          ${closed ? '' : `<div class="grid">${g.maps.map(mapCard).join('')}</div>`}
+        </section>`;
+      }).join('')
+    : `<div class="empty">${loaded ? EMPTY_TEXT[tab] : 'Lade …'}</div>`;
+
+  document.querySelectorAll('.group-head').forEach((b) => b.onclick = () => {
+    const k = b.dataset.key;
+    collapsed.has(k) ? collapsed.delete(k) : collapsed.add(k);
+    try { localStorage.setItem('pt-collapsed', JSON.stringify([...collapsed])); } catch {}
+    render();
+  });
+  document.querySelectorAll('.map-del').forEach((b) => b.onclick = async () => {
+    const m = data.maps.find((x) => x.id === b.dataset.id);
+    if (!m) return;
+    const n = data.scores.filter((s) => s.mapId === m.id).length;
+    if (!confirm(`Map "${m.name}" mit ${n} ${n === 1 ? 'Zeit' : 'Zeiten'} wirklich löschen?`)) return;
+    try {
+      const r = await sb('maps?id=eq.' + m.id, { method: 'DELETE' });
+      if (Array.isArray(r) && !r.length) throw new Error('keine Berechtigung');
+    } catch { alert('Map konnte nicht gelöscht werden.'); return; }
+    load();
+  });
 
   document.querySelectorAll('button.wr').forEach((b) => b.onclick = () => editWorldRecord(b.dataset.id));
   document.querySelectorAll('.more').forEach((b) => b.onclick = () => {
@@ -634,8 +785,12 @@ $('addMapForm').onsubmit = async (e) => {
   if (!name) return;
   try {
     await sb('maps', { method: 'POST', body: JSON.stringify({ name }) });
-  } catch (e) { alert(e.code === '23505' ? 'Map existiert schon' : 'Fehler beim Anlegen'); return; }
+  } catch (e) {
+    alert(e.code === '23505' ? 'Du hast schon eine Map mit diesem Namen' : 'Fehler beim Anlegen – wurde die neue setup.sql in Supabase ausgeführt?');
+    return;
+  }
   $('newMap').value = '';
+  if (tab !== 'custom') setTab('custom');
   load();
 };
 
@@ -774,6 +929,11 @@ $('chatForm').onsubmit = async (e) => {
 };
 
 $('bestOnly').onchange = render;
+// Link mit #official / #community / #custom öffnet direkt das passende Register
+window.addEventListener('hashchange', () => {
+  const h = location.hash.slice(1);
+  if (TABS.some((t) => t.id === h)) setTab(h);
+});
 renderAuth();
 resetChat();
 load();
