@@ -6,7 +6,34 @@ create table if not exists maps (
   name text not null check (char_length(name) between 1 and 60),
   sort serial
 );
-create unique index if not exists maps_name_unique on maps (lower(name));
+-- Register (official / community / custom), Oberkategorie und Ersteller
+alter table maps add column if not exists category text not null default 'custom'
+  check (category in ('official', 'community', 'custom'));
+alter table maps add column if not exists grp text check (grp is null or char_length(grp) between 1 and 60);
+alter table maps add column if not exists created_by uuid references auth.users(id) on delete set null;
+-- Bestehende Maps einsortieren (nur beim ersten Mal, danach ist grp gesetzt)
+update maps set category = 'official', grp = initcap(split_part(name, ' ', 1))
+  where grp is null and lower(name) ~ '^(summer|winter|desert) [0-9]+$';
+update maps set grp = 'Unbekannt' where grp is null;
+-- Gleicher Map-Name ist erlaubt, solange er in einer anderen Oberkategorie liegt
+drop index if exists maps_name_unique;
+create unique index if not exists maps_name_unique2 on maps (category, lower(coalesce(grp, '')), lower(name));
+
+-- Neue Maps von der Webseite sind immer "custom" und landen in der Oberkategorie ihres Erstellers.
+-- (Im SQL Editor eingefügte Maps, z. B. Community-Tracks, bleiben wie angegeben.)
+create or replace function set_map_owner() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if auth.uid() is not null then
+    new.category := 'custom';
+    new.created_by := auth.uid();
+    new.grp := coalesce(nullif(left(split_part(coalesce(auth.jwt() ->> 'email', ''), '@', 1), 60), ''), 'unbekannt');
+  end if;
+  return new;
+end $$;
+drop trigger if exists map_owner on maps;
+create trigger map_owner before insert on maps
+  for each row execute function set_map_owner();
 
 create table if not exists scores (
   id uuid primary key default gen_random_uuid(),
@@ -47,25 +74,55 @@ drop policy if exists "maps_insert" on maps;
 drop policy if exists "scores_select" on scores;
 drop policy if exists "scores_insert" on scores;
 drop policy if exists "scores_delete" on scores;
+drop policy if exists "maps_delete" on maps;
 
--- Lesen darf jeder, Schreiben nur eingeloggt, Löschen nur eigene Zeiten
+-- Lesen darf jeder, Schreiben nur eingeloggt, Löschen nur eigene Zeiten bzw. eigene Custom-Maps
 create policy "maps_select" on maps for select using (true);
-create policy "maps_insert" on maps for insert to authenticated with check (true);
+create policy "maps_insert" on maps for insert to authenticated with check (category = 'custom' and created_by = auth.uid());
+create policy "maps_delete" on maps for delete to authenticated using (category = 'custom' and created_by = auth.uid());
 create policy "scores_select" on scores for select using (true);
 create policy "scores_insert" on scores for insert to authenticated with check (user_id = auth.uid());
 create policy "scores_delete" on scores for delete to authenticated using (user_id = auth.uid());
 
-insert into maps (name) values
-  ('Summer 1'),('Summer 2'),('Summer 3'),('Summer 4'),('Summer 5'),
-  ('Winter 1'),('Winter 2'),('Winter 3'),('Winter 4'),('Winter 5'),
-  ('Desert 1'),('Desert 2'),('Desert 3'),('Desert 4'),('Desert 5')
+-- ---------- Official Tracks ----------
+insert into maps (name, category, grp) values
+  ('Summer 1', 'official', 'Summer'), ('Summer 2', 'official', 'Summer'), ('Summer 3', 'official', 'Summer'), ('Summer 4', 'official', 'Summer'),
+  ('Summer 5', 'official', 'Summer'), ('Summer 6', 'official', 'Summer'), ('Summer 7', 'official', 'Summer'),
+  ('Winter 1', 'official', 'Winter'), ('Winter 2', 'official', 'Winter'), ('Winter 3', 'official', 'Winter'),
+  ('Winter 4', 'official', 'Winter'), ('Winter 5', 'official', 'Winter'),
+  ('Desert 1', 'official', 'Desert'), ('Desert 2', 'official', 'Desert'), ('Desert 3', 'official', 'Desert'),
+  ('Desert 4', 'official', 'Desert'), ('Desert 5', 'official', 'Desert')
 on conflict do nothing;
+
+-- ---------- Community Tracks ----------
+insert into maps (name, category, grp) values
+  ('La Infinite', 'community', '0.6.3'), ('Oyasumi', 'community', '0.6.3'), ('Zenith', 'community', '0.6.3'), ('Wintertide', 'community', '0.6.3'),
+  ('The CrossFades', 'community', '0.6.3'), ('Out of Bounds', 'community', '0.6.3'), ('Solaris', 'community', '0.6.3'),
+  ('Evanescent Bliss', 'community', '0.6.3'), ('Atlantis', 'community', '0.6.3'), ('Tucks Factory', 'community', '0.6.3'),
+  ('Apostle', 'community', '0.6.1'), ('Stardust', 'community', '0.6.1'), ('Overclocked', 'community', '0.6.1'), ('Amberbound', 'community', '0.6.1'),
+  ('The Eldritch Estate', 'community', '0.6.1'), ('Star Bound', 'community', '0.6.1'), ('Natsu', 'community', '0.6.1'),
+  ('Lenore', 'community', '0.6.1'), ('sandy lanes II', 'community', '0.6.1'), ('Planet 97', 'community', '0.6.1'),
+  ('Marvelous Marble', 'community', '0.6.0'), ('Arx Lucida', 'community', '0.6.0'), ('Koselig', 'community', '0.6.0'), ('Sky Bound', 'community', '0.6.0'),
+  ('ShardMir', 'community', '0.6.0'), ('Steinwallburg', 'community', '0.6.0'), ('Paradise Palace', 'community', '0.6.0'),
+  ('Sunken Glyphs', 'community', '0.6.0'), ('Grimspyre', 'community', '0.6.0'), ('Magenta Mines', 'community', '0.6.0'),
+  ('Cruising Altitude', 'community', '0.6.0'), ('Termite Terror', 'community', '0.6.0'), ('4 seasons', 'community', '0.6.0'), ('Lost at sea', 'community', '0.6.0'),
+  ('Frosted Fjords', 'community', '0.6.0'), ('Levitation', 'community', '0.6.0'), ('Frozen Ramparts', 'community', '0.6.0'), ('Tanlged Cliffs', 'community', '0.6.0'),
+  ('Sludge Pipe Circuit', 'community', '0.6.0'),
+  ('Zealot', 'community', '0.5.2'), ('Shrouded Oasis', 'community', '0.5.2'), ('Cogware', 'community', '0.5.2'), ('Land of the Rising Sun', 'community', '0.5.2'),
+  ('Midas Metropolis', 'community', '0.5.2'), ('Frozen In Time', 'community', '0.5.2'), ('Winterfell', 'community', '0.5.2'), ('Launch Control', 'community', '0.5.2'),
+  ('Fractured Shores', 'community', '0.5.2'), ('Starry Tropisx', 'community', '0.5.2'),
+  ('Flying Dreams', 'community', '0.5.1'), ('Ghost City', 'community', '0.5.1'), ('Mos Espa', 'community', '0.5.1'), ('Joenail Jones', 'community', '0.5.1'),
+  ('Anubis', 'community', '0.5.1'), ('Natsujo', 'community', '0.5.1'),
+  ('Arabica', 'community', '0.5.0'), ('Hyperions Sanctuary', 'community', '0.5.0'), ('Winter Hollow', 'community', '0.5.0'), ('Clay temples', 'community', '0.5.0'),
+  ('Las Calles', 'community', '0.5.0'), ('Desert Stallion', 'community', '0.5.0'), ('Last Remnant', 'community', '0.5.0'), ('lu muvimento', 'community', '0.5.0'),
+  ('90xReset', 'community', '0.5.0'), ('Opal Palace - Repolished', 'community', '0.5.0'), ('Re : Akina', 'community', '0.5.0'), ('Sandline Ultimatum', 'community', '0.5.0'),
+  ('Malformations', 'community', '0.5.0'), ('Snow Park', 'community', '0.5.0'), ('concrete jungle', 'community', '0.5.0'),
 
 -- ---------- Freigaben für die Webseite (neuere Supabase-Projekte machen das nicht mehr automatisch) ----------
 grant usage on schema public to anon, authenticated;
 grant select on maps, scores to anon, authenticated;
 grant insert on maps, scores to authenticated;
-grant delete on scores to authenticated;
+grant delete on scores, maps to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
 -- ---------- Chat ----------
