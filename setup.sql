@@ -168,3 +168,44 @@ alter table maps add column if not exists wr_name text check (wr_name is null or
 drop policy if exists "maps_update_wr" on maps;
 create policy "maps_update_wr" on maps for update to authenticated using (true) with check (true);
 grant update (wr_ms, wr_name) on maps to authenticated;
+
+-- ---------- Track-Codes (zum Kopieren in PolyTrack) ----------
+create table if not exists track_codes (
+  map_id uuid primary key references maps(id) on delete cascade,
+  code text not null check (char_length(code) between 1 and 10000),
+  name text,
+  updated_by uuid references auth.users(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+
+-- Wer den Code eingetragen hat und wann, setzt der Server; Leerzeichen/Zeilenumbrüche werden entfernt
+create or replace function set_code_owner() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  new.updated_by := auth.uid();
+  new.name := coalesce(nullif(left(split_part(coalesce(auth.jwt() ->> 'email', ''), '@', 1), 30), ''), 'unbekannt');
+  new.code := regexp_replace(new.code, '\s', '', 'g');
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists code_owner on track_codes;
+create trigger code_owner before insert or update on track_codes
+  for each row execute function set_code_owner();
+
+alter table track_codes enable row level security;
+drop policy if exists "codes_select" on track_codes;
+drop policy if exists "codes_insert" on track_codes;
+drop policy if exists "codes_update" on track_codes;
+drop policy if exists "codes_delete" on track_codes;
+-- Lesen/Kopieren darf jeder. Ändern: bei Official/Community alle Eingeloggten, bei Custom nur wer die Map erstellt hat
+create policy "codes_select" on track_codes for select using (true);
+create policy "codes_insert" on track_codes for insert to authenticated
+  with check (exists (select 1 from maps m where m.id = map_id and (m.category <> 'custom' or m.created_by = auth.uid())));
+create policy "codes_update" on track_codes for update to authenticated
+  using (exists (select 1 from maps m where m.id = map_id and (m.category <> 'custom' or m.created_by = auth.uid())))
+  with check (exists (select 1 from maps m where m.id = map_id and (m.category <> 'custom' or m.created_by = auth.uid())));
+create policy "codes_delete" on track_codes for delete to authenticated
+  using (exists (select 1 from maps m where m.id = map_id and (m.category <> 'custom' or m.created_by = auth.uid())));
+
+grant select on track_codes to anon, authenticated;
+grant insert, update, delete on track_codes to authenticated;
