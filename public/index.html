@@ -82,6 +82,39 @@
   .map-del { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 13px; padding: 0 0 0 6px; opacity: .6; }
   .map-del:hover { opacity: 1; color: var(--danger); }
 
+  /* Ersteller-Avatar im Balken (Community / Custom) */
+  .avatar {
+    width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
+    background: linear-gradient(135deg, var(--c1), var(--c2)); color: #111; font-weight: 800; font-size: 17px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.4); text-transform: uppercase;
+  }
+  /* Track-Code */
+  .code-btn {
+    display: block; width: 100%; margin-top: 10px; padding: 7px 10px; border-radius: 8px; cursor: pointer;
+    background: color-mix(in srgb, var(--c1) 14%, var(--panel2)); border: 1px solid color-mix(in srgb, var(--c1) 40%, var(--border));
+    color: var(--text); font: inherit; font-size: 13px; font-weight: 600; text-align: center;
+  }
+  .code-btn:hover { background: color-mix(in srgb, var(--c1) 28%, var(--panel2)); }
+  .code-btn.add { background: none; border-style: dashed; color: var(--muted); font-weight: 400; }
+  .code-dlg {
+    width: min(680px, calc(100vw - 24px)); padding: 0; border: 1px solid var(--border); border-top: 3px solid var(--accent);
+    border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 20px 60px rgba(0,0,0,.6);
+  }
+  .code-dlg::backdrop { background: rgba(0,0,0,.6); }
+  .code-dlg .inner { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+  .code-dlg h3 { margin: 0; font-size: 17px; }
+  .code-info { margin: 0; color: var(--muted); font-size: 12px; }
+  #codeText {
+    width: 100%; height: 220px; resize: vertical; padding: 10px; border-radius: 8px; outline: none;
+    background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+    font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; word-break: break-all;
+  }
+  #codeText:focus { border-color: var(--accent); }
+  #codeText[readonly] { cursor: text; }
+  .code-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .code-actions [hidden] { display: none; }
+  #codeMsg { margin-right: auto; font-size: 12px; color: var(--accent2); }
+
   .grid {
     display: grid; gap: 16px; min-width: 0;
     grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); align-items: start;
@@ -223,6 +256,19 @@
 </div>
 
 <button id="chatBtn" class="chat-btn" type="button" title="Chat" hidden>💬<span id="chatBadge" hidden></span></button>
+  <dialog id="codeDlg" class="code-dlg">
+  <div class="inner">
+    <h3 id="codeTitle"></h3>
+    <p id="codeInfo" class="code-info"></p>
+    <textarea id="codeText" spellcheck="false" maxlength="10000" placeholder="Track-Code aus PolyTrack hier einfügen (Ctrl+V) …"></textarea>
+    <div class="code-actions">
+      <span id="codeMsg"></span>
+      <button type="button" class="primary" id="codeCopy">📋 Kopieren</button>
+      <button type="button" class="primary" id="codeSave">💾 Speichern</button>
+      <button type="button" class="primary ghost" id="codeClose">Schliessen</button>
+    </div>
+  </div>
+</dialog>
 <section id="chatBox" class="chat" hidden>
   <div class="chat-head"><b>💬 Chat</b><button id="chatClose" type="button" title="Schliessen">✕</button></div>
   <div id="chatList" class="chat-list"></div>
@@ -312,7 +358,7 @@ async function sb(path, opts = {}, retried = false) {
 const TOP_N = 5;
 const PAGE = 1000;
 const MAX_MS = 24 * 3600 * 1000;
-let data = { maps: [], scores: [] };
+let data = { maps: [], scores: [], codes: new Set() };
 let loaded = false;
 const expanded = new Set();
 const flash = new Map();
@@ -354,12 +400,15 @@ async function doLoad() {
     return;
   }
   try {
-    const [maps, scores] = await Promise.all([
+    const [maps, scores, codes] = await Promise.all([
       fetchAll('maps?select=*&order=sort,id'),
       fetchAll('scores?select=id,map_id,user_id,name,ms,created_at&order=ms,id'),
+      // Nur die Liste, welche Maps einen Code haben – der Code selbst wird erst beim Öffnen geladen
+      fetchAll('track_codes?select=map_id&order=map_id').catch(() => []),
     ]);
     data = {
       maps,
+      codes: new Set(codes.map((c) => c.map_id)),
       scores: scores.map((s) => ({ id: s.id, mapId: s.map_id, userId: s.user_id, name: s.name, ms: s.ms, date: s.created_at })),
     };
     loaded = true;
@@ -459,14 +508,61 @@ function groupsOf(maps) {
   }
   return list;
 }
+// Jeder Ersteller (Community) bzw. jede Person (Custom) hat ein festes eigenes Design:
+// Farbe, Muster und Icon hängen nur vom Namen ab und bleiben darum immer gleich.
+function hashStr(str) {
+  let h = 2166136261;
+  for (const ch of str) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+const CREATOR_ICONS = ['🏁', '🚗', '🏎️', '⚡', '🔥', '🌋', '🌲', '🌃', '🚀', '🌊', '🐉', '🦊', '👾', '💎', '🎯', '🛸', '🍀', '🌀'];
+const CREATOR_PATTERNS = [
+  ...EXTRA_PATTERNS,
+  'repeating-linear-gradient(-45deg, rgba(255,255,255,.08) 0 3px, transparent 3px 12px)',
+  'radial-gradient(circle at 85% 50%, rgba(255,255,255,.16) 0 26px, transparent 27px)',
+  'repeating-radial-gradient(circle at 100% 0, rgba(255,255,255,.07) 0 6px, transparent 6px 18px)',
+  'linear-gradient(60deg, transparent 45%, rgba(255,255,255,.09) 45% 55%, transparent 55%)',
+];
+// 12 klar unterscheidbare Farbtöne – so angeordnet, dass aufeinanderfolgende weit auseinanderliegen
+const CREATOR_HUES = [212, 22, 140, 292, 42, 192, 0, 95, 268, 168, 325, 240];
+// Farben im aktuellen Register der Reihe nach vergeben (wer zuerst eine Map hatte, bekommt die erste Farbe).
+// So haben bis zu 12 Ersteller sicher verschiedene Farben, und neue Ersteller ändern die bestehenden nicht.
+let creatorHue = new Map();
+function assignCreatorHues(maps) {
+  creatorHue = new Map();
+  for (const m of maps) {
+    const k = personKey(grpOf(m));
+    if (!creatorHue.has(k)) creatorHue.set(k, creatorHue.size % CREATOR_HUES.length);
+  }
+}
+function creatorTheme(name, variant = 0) {
+  const h = hashStr(personKey(name));
+  const base = CREATOR_HUES[creatorHue.get(personKey(name)) ?? h % CREATOR_HUES.length];
+  const hue = (base + variant * 6 + 360) % 360;
+  return {
+    c1: `hsl(${hue} 70% 58%)`,
+    c2: `hsl(${(base + 35) % 360} 85% 72%)`,
+    ico: CREATOR_ICONS[(h >>> 9) % CREATOR_ICONS.length],
+    pat: CREATOR_PATTERNS[(h >>> 17) % CREATOR_PATTERNS.length],
+  };
+}
 function groupTheme(name) {
   if (tab === 'official') {
     const t = THEMES.find((x) => x.re.test(name));
     if (t) return t;
   }
-  return { ...themeFor('grp:' + name), ico: tab === 'custom' ? '👤' : '🌐' };
+  return creatorTheme(name);
 }
-
+// Karten übernehmen das Design ihrer Oberkategorie, leicht abgewandelt (wie Summer 1–5)
+function cardTheme(m, i) {
+  return creatorTheme(name);
+}
+// Karten übernehmen das Design ihrer Oberkategorie, leicht abgewandelt (wie Summer 1–5)
+function cardTheme(m, i) {
+  return catOf(m) === 'official' ? themeFor(m.name) : creatorTheme(grpOf(m), ((i % 5) - 2));
+}
+const initials = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] || '').join('') || '?';
+ 
 function setTab(t) {
   if (t === tab) return;
   tab = t;
@@ -658,7 +754,88 @@ async function editWorldRecord(mapId) {
   load();
 }
 
-function mapCard(m) {
+// ---------- Track-Code pro Map ----------
+// Official/Community: alle Eingeloggten dürfen ihn setzen; Custom: nur wer die Map erstellt hat
+const canEditCode = (m) => !!session && (catOf(m) !== 'custom' || m.created_by === session.user_id);
+function codeBtnHtml(m) {
+  if (data.codes.has(m.id)) return `<button class="code-btn" type="button" data-id="${m.id}">🧩 Track-Code anzeigen / kopieren</button>`;
+  if (canEditCode(m)) return `<button class="code-btn add" type="button" data-id="${m.id}">🧩 Track-Code hinzufügen</button>`;
+  return '';
+}
+
+let codeMap = null;
+async function openCode(mapId) {
+  const m = data.maps.find((x) => x.id === mapId);
+  if (!m) return;
+  codeMap = m;
+  const edit = canEditCode(m);
+  const has = data.codes.has(m.id);
+  $('codeTitle').textContent = '🧩 Track-Code – ' + m.name;
+  $('codeText').value = '';
+  $('codeText').readOnly = !edit;
+  $('codeSave').hidden = !edit;
+  $('codeCopy').hidden = !has;
+  $('codeMsg').textContent = '';
+  $('codeInfo').textContent = has ? 'Lade …'
+    : 'Noch kein Code hinterlegt. In PolyTrack den Track exportieren, den Code kopieren und hier einfügen.';
+  $('codeDlg').showModal();
+  if (!has) { $('codeText').focus(); return; }
+  try {
+    const [c] = await sb('track_codes?select=code,name,updated_at&map_id=eq.' + m.id);
+    if (codeMap !== m) return;
+    $('codeText').value = c ? c.code : '';
+    $('codeInfo').textContent = c
+      ? `${c.code.length} Zeichen · eingetragen von ${c.name || 'unbekannt'} am ${new Date(c.updated_at).toLocaleDateString('de-CH')}`
+      : 'Kein Code gefunden.';
+    $('codeCopy').hidden = !c;
+  } catch {
+    $('codeInfo').textContent = 'Code konnte nicht geladen werden.';
+  }
+}
+
+$('codeClose').onclick = () => $('codeDlg').close();
+$('codeDlg').addEventListener('click', (e) => { if (e.target === $('codeDlg')) $('codeDlg').close(); });
+$('codeText').oninput = () => {
+  const n = $('codeText').value.replace(/\s+/g, '').length;
+  $('codeMsg').textContent = n ? `${n} Zeichen` : '';
+  $('codeCopy').hidden = !n;
+};
+$('codeCopy').onclick = async () => {
+  const ta = $('codeText');
+  const v = ta.value.replace(/\s+/g, '');
+  if (!v) return;
+  try { await navigator.clipboard.writeText(v); }
+  catch { ta.focus(); ta.select(); document.execCommand('copy'); }
+  $('codeMsg').textContent = 'Kopiert ✓ – jetzt in PolyTrack importieren';
+};
+$('codeSave').onclick = async () => {
+  const m = codeMap;
+  if (!m) return;
+  const code = $('codeText').value.replace(/\s+/g, '');
+  const btn = $('codeSave');
+  btn.disabled = true;
+  try {
+    if (code) {
+      const r = await sb('track_codes?on_conflict=map_id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify({ map_id: m.id, code }),
+      });
+      if (Array.isArray(r) && !r.length) throw new Error('keine Berechtigung');
+      data.codes.add(m.id);
+    } else {
+      await sb('track_codes?map_id=eq.' + m.id, { method: 'DELETE' });
+      data.codes.delete(m.id);
+    }
+    $('codeMsg').textContent = code ? 'Gespeichert ✓' : 'Code entfernt';
+    $('codeCopy').hidden = !code;
+    render();
+  } catch {
+    $('codeMsg').textContent = 'Speichern fehlgeschlagen – eingeloggt? setup.sql ausgeführt?';
+  } finally { btn.disabled = false; }
+};
+
+function mapCard(m, i = 0) {
     const rows = rowsFor(m.id);
     const open = expanded.has(m.id);
     const shown = open ? rows : rows.slice(0, TOP_N);
@@ -682,13 +859,14 @@ function mapCard(m) {
     const msg = f && f.until > Date.now() ? f : null;
     const more = rows.length > TOP_N
       ? `<button class="more" data-id="${m.id}">${open ? 'Weniger anzeigen' : `Alle ${rows.length} anzeigen`}</button>` : '';
-    const t = themeFor(m.name);
+    const t = cardTheme(m, i);
     const canDel = session && catOf(m) === 'custom' && m.created_by === session.user_id;
     const delBtn = canDel ? `<button class="map-del" type="button" data-id="${m.id}" title="Map löschen">🗑</button>` : '';
     return `<section class="card" data-map="${m.id}" style="--c1:${t.c1};--c2:${t.c2};--pat:${t.pat}">
       <div class="banner"><div><h2><span class="ico">${t.ico}</span>${esc(m.name)}</h2>${wrHtml(m)}${topHtml(m)}</div><small>${rows.length} ${rows.length === 1 ? 'Zeit' : 'Zeiten'}${delBtn}</small></div>
       <div class="body">
       ${table}${more}
+      ${codeBtnHtml(m)}
       ${session ? `<form class="quick" data-id="${m.id}" autocomplete="off">
         <input class="t" placeholder="Zeit z. B. 1:23.456" required maxlength="15" inputmode="decimal">
         <button class="primary" type="submit">OK</button>
@@ -703,6 +881,7 @@ function render() {
   renderOverall();
   renderBosses();
   const groups = groupsOf(tabMaps());
+  if (tab !== 'official') assignCreatorHues(tabMaps());
   $('grid').innerHTML = groups.length
     ? groups.map((g) => {
         const t = groupTheme(g.name);
@@ -710,10 +889,10 @@ function render() {
         const closed = collapsed.has(key);
         return `<section class="group${closed ? ' closed' : ''}" style="--c1:${t.c1};--c2:${t.c2};--pat:${t.pat}">
           <button type="button" class="group-head" data-key="${esc(key)}" aria-expanded="${!closed}" title="Ein-/Ausklappen">
-            <span class="ico">${t.ico}</span><h2${tab === 'custom' ? ' class="cap"' : ''}>${esc(g.name)}</h2>
+            ${tab === 'official' ? `<span class="ico">${t.ico}</span>` : `<span class="avatar">${esc(initials(g.name))}</span>`}<h2${tab === 'custom' ? ' class="cap"' : ''}>${esc(g.name)}</h2>
             <small>${g.maps.length} ${g.maps.length === 1 ? 'Map' : 'Maps'}</small><span class="chev">▾</span>
           </button>
-          ${closed ? '' : `<div class="grid">${g.maps.map(mapCard).join('')}</div>`}
+          ${closed ? '' : `<div class="grid">${g.maps.map((m, i) => mapCard(m, i)).join('')}</div>`}
         </section>`;
       }).join('')
     : `<div class="empty">${loaded ? EMPTY_TEXT[tab] : 'Lade …'}</div>`;
@@ -724,6 +903,7 @@ function render() {
     try { localStorage.setItem('pt-collapsed', JSON.stringify([...collapsed])); } catch {}
     render();
   });
+  document.querySelectorAll('.code-btn').forEach((b) => b.onclick = () => openCode(b.dataset.id));
   document.querySelectorAll('.map-del').forEach((b) => b.onclick = async () => {
     const m = data.maps.find((x) => x.id === b.dataset.id);
     if (!m) return;
